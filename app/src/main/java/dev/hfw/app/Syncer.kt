@@ -5,6 +5,7 @@ import dev.hfw.data.RemoveFailure
 import dev.hfw.data.RemoveState
 import dev.hfw.state.AppRule
 import dev.hfw.state.Limits
+import dev.hfw.state.Op
 import dev.hfw.state.Request
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,13 +79,17 @@ class Syncer(private val store: RuleStore, private val client: HookTransport) {
         _link.value = Link.ONLINE
 
         // 1. replay the queue
+        var iconsChanged = false
         while (true) {
             val batch = store.batch(Limits.MAX_OPS, 80_000)
             if (batch.isEmpty()) break
             when (client.update(Request(UUID.randomUUID().toString(), batch))) {
-                is HookClient.UpdateResult.Ok -> if (!store.ack(batch)) {
-                    _link.value = Link.REJECTED
-                    return@withLock
+                is HookClient.UpdateResult.Ok -> {
+                    if (!store.ack(batch)) {
+                        _link.value = Link.REJECTED
+                        return@withLock
+                    }
+                    if (batch.any { it is Op.Icon }) iconsChanged = true
                 }
                 HookClient.UpdateResult.Unreachable, HookClient.UpdateResult.Retry -> { _link.value = Link.OFFLINE; return@withLock }
                 HookClient.UpdateResult.TooLarge -> if (!store.recoverOversizedQueue()) {
@@ -100,6 +105,8 @@ class Syncer(private val store: RuleStore, private val client: HookTransport) {
                 }
             }
         }
+
+        if (iconsChanged) LauncherCache.wipeSoon() // One UI would keep showing the old picture
 
         // 2. reconcile
         val now = client.ping() ?: run { _link.value = Link.OFFLINE; return@withLock }

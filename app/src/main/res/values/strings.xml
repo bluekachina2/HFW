@@ -589,4 +589,8 @@
     <string name="wiz_hide_self">Hide HFW</string>
     <string name="wiz_hide_self_sub">Take HFW off your launcher.</string>
     <string name="wiz_hide_self_note">Safe to use: the module protects the framework and no hide rule reaches it.</string>
+    <string name="set_clear_launcher_cache">Clear launcher icon cache</string>
+    <string name="set_clear_launcher_cache_sub">Needs root. Empties the One UI launcher icon cache so changed icons show up</string>
+    <string name="msg_launcher_cache_ok">Launcher icon cache cleared</string>
+    <string name="msg_launcher_cache_failed">Could not clear the cache (no root, or the command failed)</string>
 </resources>

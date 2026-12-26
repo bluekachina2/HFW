@@ -1748,6 +1748,12 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     fun pollLauncherStatus() = syncer.refreshStatusAsync()
 
     /** Re-applies and re-announces every customized app, then restarts the launcher so it reads everything fresh. */
+    fun wipeLauncherIconCache() {
+        viewModelScope.launch {
+            msg(if (dev.hfw.app.LauncherCache.wipeNow()) R.string.msg_launcher_cache_ok else R.string.msg_launcher_cache_failed)
+        }
+    }
+
     fun refreshLaunchers() {
         val pkgs = (store.state.apps.keys.toList() +
             store.state.hide.values.flatMap { it.keys } +

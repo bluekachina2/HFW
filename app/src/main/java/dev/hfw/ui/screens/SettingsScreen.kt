@@ -4,6 +4,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Palette
@@ -388,7 +389,10 @@ fun SettingsScreen(
 
             // ---- icons ----
             if (!system) item(key = "icons") {
-                Group(if (Caps.icon) R.string.group_icons else R.string.group_launcher, if (Caps.icon) 3 else 2) {
+                Group(
+                    if (Caps.icon) R.string.group_icons else R.string.group_launcher,
+                    (if (Caps.icon) 3 else 2) + (if (dev.hfw.app.LauncherCache.applicable) 1 else 0),
+                ) {
                     if (Caps.icon) {
                         ChoiceRow(
                             title = stringResource(R.string.set_icon_size),
@@ -411,6 +415,17 @@ fun SettingsScreen(
                         ok = true,
                         onClick = { vm.refreshLaunchers() },
                     )
+                    if (dev.hfw.app.LauncherCache.applicable) {
+                        val wiped = dev.hfw.app.LauncherCache.lastResult.collectAsState().value
+                        val sub = stringResource(R.string.set_clear_launcher_cache_sub)
+                        InfoRow(
+                            icon = Icons.Rounded.Refresh,
+                            title = stringResource(R.string.set_clear_launcher_cache),
+                            subtitle = if (wiped.isEmpty()) sub else "$sub\n$wiped",
+                            ok = true,
+                            onClick = { vm.wipeLauncherIconCache() },
+                        )
+                    }
                 }
             }
 
