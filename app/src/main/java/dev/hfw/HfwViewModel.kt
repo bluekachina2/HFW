@@ -918,6 +918,26 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * One icon from an installed pack for one app, on Android 8-13: the picture is stored like a gallery pick, so it counts
+     * as the user's own choice and "Remove pack icons" leaves it alone.
+     */
+    fun setIconFromPack(item: AppItem, pack: String, drawable: String, allProfiles: Boolean = false) {
+        viewModelScope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                try {
+                    iconPackRepo.render(pack, drawable, IconCodec.LAYER_PX)?.let { bmp ->
+                        val file = java.io.File(getApplication<Application>().cacheDir, "pack_pick_${System.nanoTime()}.png")
+                        file.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                        bmp.recycle()
+                        Uri.fromFile(file)
+                    }
+                } catch (_: Exception) { null }
+            }
+            if (uri == null) msg(R.string.msg_icon_unreadable) else setIconFromUri(item, uri, allProfiles)
+        }
+    }
+
     /** Reads icon packs for the Change icon sheet. */
     val iconPackRepo = dev.hfw.app.IconPackRepo(application)
 

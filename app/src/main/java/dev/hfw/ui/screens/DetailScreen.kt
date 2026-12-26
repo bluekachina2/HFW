@@ -111,6 +111,8 @@ fun DetailScreen(
             vm.find(key)?.let { vm.setIconFromUri(it, uri, all) }
         }
     }
+    // Android 8-13: the app whose icon is being picked from a pack
+    var packPickKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     val scheme = MaterialTheme.colorScheme
     // warnings: system apps and HFW itself. 0 = none, 1 = name pending, 2 = icon pending, 3 = hide (HFW only) pending
     val isSelf = app.pkg == dev.hfw.Identity.PACKAGE
@@ -485,6 +487,19 @@ fun DetailScreen(
     if (showRename) {
         RenameSheet(app = app, onSave = { vm.setCustomLabel(app, it, applyAll) }, onDismiss = { showRename = false })
     }
+    if (packPickKey == app.key) {
+        dev.hfw.ui.components.SheetShell({ packPickKey = null }, fixedHeight = true) {
+            dev.hfw.ui.components.IconPackPage(
+                repo = vm.iconPackRepo,
+                suggestFor = app.pkg,
+                onPick = { pack, drawable ->
+                    vm.setIconFromPack(app, pack, drawable, applyAll)
+                    packPickKey = null
+                },
+                onBack = { packPickKey = null },
+            )
+        }
+    }
     if (showIcons) {
         if (Caps.legacyIconHooks) {
             dev.hfw.ui.components.IconPickerSheet(
@@ -493,6 +508,10 @@ fun DetailScreen(
                     pendingIconKey = app.key
                     pendingIconAll = applyAll
                     picker.launch("image/*")
+                    showIcons = false
+                },
+                onIconPack = {
+                    packPickKey = app.key
                     showIcons = false
                 },
                 onReset = { vm.resetIcon(app, applyAll) },
