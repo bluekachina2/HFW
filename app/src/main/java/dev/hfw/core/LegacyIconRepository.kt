@@ -42,6 +42,7 @@ internal object LegacyIconRepository {
         override fun run() {
             val app = currentApplication()
             if (app != null) {
+                ensureObserver(app) // refreshes Settings' App info page after a change
                 try {
                     app.contentResolver.call(provider, Identity.LEGACY_PROVIDER_PING, "", null)
                 } catch (_: Throwable) {

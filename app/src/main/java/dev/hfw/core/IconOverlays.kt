@@ -174,6 +174,7 @@ internal class IconOverlays {
      * A not yet migrated overlay under the legacy name counts, because it is what the user sees.
      */
     fun isEnabled(ctx: Context, pkg: String, user: UserHandle, scopedUserId: Int? = null): Boolean? {
+        if (LegacyIcons.active) return LegacyIcons.iconFile(pkg, scopedUserId).isFile
         val a = api ?: return null
         val om = overlayManager(ctx) ?: return null
         if (a.getInfo == null || a.isEnabled == null) return null
@@ -265,8 +266,34 @@ internal class IconOverlays {
         a.commit.invoke(om, a.txBuild.invoke(tx))
     }
 
+    /** Android 8-13: no overlay. The picture is stored for [NameHooks] to attach to the app's ApplicationInfo. */
+    private fun applyLegacy(ctx: Context, pkg: String, scopedUserId: Int?): Outcome {
+        if (StateStore.wiped) return Outcome(Overlay.FAILED, 0L)
+        val identity = Binder.clearCallingIdentity()
+        try {
+            val fetchArg = if (scopedUserId != null) "$scopedUserId:$pkg" else pkg
+            val (png, rev) = fetchIcon(ctx, fetchArg, pkg) ?: return Outcome(Overlay.FAILED, 0L)
+            // HFW's own colour choice is not a picture and only the Android 14+ overlays understand it
+            if (pkg == Identity.PACKAGE && IconColors.decode(png) != null) return Outcome(Overlay.UNSUPPORTED, 0L)
+            val small = LegacyIcons.shrink(png) ?: return Outcome(Overlay.FAILED, 0L)
+            val file = LegacyIcons.iconFile(pkg, scopedUserId)
+            file.parentFile?.mkdirs()
+            DurableFiles.writeAtomically(file.path, small)
+            LegacyIcons.evict(pkg, scopedUserId)
+            lastResult = 1
+            HealthLog.event("icon stored for $pkg (rev $rev, ${small.size} bytes)")
+            return Outcome(Overlay.OK, rev)
+        } catch (t: Throwable) {
+            HealthLog.event("$pkg: storing the icon failed: ${root(t)}")
+            return Outcome(Overlay.FAILED, 0L)
+        } finally {
+            Binder.restoreCallingIdentity(identity)
+        }
+    }
+
     /** Builds (or rebuilds) the overlay for [pkg] from the icon the manager provides. Must run off the binder thread. */
     fun apply(ctx: Context, pkg: String, users: List<UserHandle>, scopedUserId: Int? = null): Outcome {
+        if (LegacyIcons.active) return applyLegacy(ctx, pkg, scopedUserId)
         if (!supported) return Outcome(Overlay.UNSUPPORTED, 0L)
         val a = api ?: return Outcome(Overlay.UNSUPPORTED, 0L)
         if (blocked) return Outcome(Overlay.BLOCKED, 0L)
@@ -347,6 +374,7 @@ internal class IconOverlays {
 
     /** Enables or disables an overlay for one profile without unregistering it for the others. */
     fun setEnabled(ctx: Context, pkg: String, user: UserHandle, scopedUserId: Int?, enabled: Boolean): Boolean {
+        if (LegacyIcons.active) return true // nothing to toggle: the rule itself decides what is attached
         if (!supported) return false
         val a = api ?: return false
         val om = overlayManager(ctx) ?: return false
@@ -430,7 +458,13 @@ internal class IconOverlays {
     }
 
     fun remove(ctx: Context, pkg: String, scopedUserId: Int? = null): Boolean =
-        removeOverlay(ctx, pkg, scopedUserId, withLegacy = true)
+        if (LegacyIcons.active) removeLegacyFile(pkg, scopedUserId) else removeOverlay(ctx, pkg, scopedUserId, withLegacy = true)
+
+    private fun removeLegacyFile(pkg: String, scopedUserId: Int?): Boolean {
+        val file = LegacyIcons.iconFile(pkg, scopedUserId)
+        LegacyIcons.evict(pkg, scopedUserId)
+        return !file.exists() || file.delete()
+    }
 
     private fun removeOverlay(ctx: Context, pkg: String, scopedUserId: Int?, withLegacy: Boolean): Boolean {
         if (!supported) return true
@@ -892,6 +926,7 @@ internal class IconOverlays {
      * ones the ledger lost track of. Best effort through the OverlayManager API; never throws.
      */
     fun sweepLeftovers(ctx: Context, targets: Collection<String>): Sweep {
+        if (LegacyIcons.active) { LegacyIcons.clear(); return Sweep(0, 0, true) }
         if (!supported) return Sweep(0, 0, false)
         val a = api ?: return Sweep(0, 0, false)
         val om = overlayManager(ctx) ?: return Sweep(0, 0, false)

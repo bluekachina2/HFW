@@ -124,15 +124,39 @@ internal object NameHooks {
     }
 
     private fun rewriteApp(ai: ApplicationInfo): ApplicationInfo {
-        val label = labelFor(ai.packageName, ai.uid / 100_000) ?: return ai
-        // labelRes stays untouched on purpose: nonLocalizedLabel wins in loadLabel()
-        return ApplicationInfo(ai).also { it.nonLocalizedLabel = label }
+        val userId = ai.uid / 100_000
+        val label = labelFor(ai.packageName, userId)
+        val icon = legacyIconFor(ai.packageName, userId)
+        if (label == null && icon == null) return ai
+        return ApplicationInfo(ai).also {
+            // labelRes stays untouched on purpose: nonLocalizedLabel wins in loadLabel()
+            if (label != null) it.nonLocalizedLabel = label
+            if (icon != null) LegacyIcons.attach(it, icon)
+        }
+    }
+
+    /** Android 8-13: the custom icon rides along with the ApplicationInfo; see [LegacyIcons]. HFW itself sees the real one. */
+    private fun legacyIconFor(pkg: String?, userId: Int): Pair<ByteArray, Long>? {
+        if (pkg == null || !LegacyIcons.active) return null
+        if (Callers.inSelfScope() || Callers.isVerifying()) return null
+        val icon = LegacyIcons.payload(pkg, userId) ?: return null
+        if (Callers.isSelf(Binder.getCallingUid(), null)) return null
+        return icon
     }
 
     private fun rewriteActivity(ai: ActivityInfo): ActivityInfo {
-        val label = labelFor(ai.packageName, (ai.applicationInfo?.uid ?: 0) / 100_000) ?: return ai
-        if (!labelApplies(ai)) return ai // activity-specific labels (e.g. "New message") are left alone
-        return ActivityInfo(ai).also { it.nonLocalizedLabel = label }
+        val app = ai.applicationInfo
+        val userId = (app?.uid ?: 0) / 100_000
+        // activity-specific labels (e.g. "New message") are left alone
+        val label = labelFor(ai.packageName, userId)?.takeIf { labelApplies(ai) }
+        // The package parser often returns a cached ActivityInfo whose ApplicationInfo never went through rewriteApp.
+        val needsIcon = app != null && app.metaData?.containsKey(dev.hfw.Identity.ICON_META_KEY) != true &&
+            legacyIconFor(ai.packageName, userId) != null
+        if (label == null && !needsIcon) return ai
+        return ActivityInfo(ai).also {
+            if (label != null) it.nonLocalizedLabel = label
+            if (needsIcon && app != null) it.applicationInfo = rewriteApp(app)
+        }
     }
 
     private fun rewritePackage(pi: PackageInfo): PackageInfo {

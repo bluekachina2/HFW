@@ -4,12 +4,18 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.PackageItemInfo
-import android.os.Process
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.util.LruCache
+import dev.hfw.Identity
 
 /** Process-local icon hooks for API 26-33. Installed only in packages explicitly selected in the module scope. */
 internal object LegacyIconHooks {
+    private val bitmaps by lazy { LruCache<String, Bitmap>(48) } // lazy: no Android classes in unit tests
     private const val USER_NULL = -10_000
-    private const val PER_USER_RANGE = 100_000
 
     fun install(classLoader: ClassLoader, backend: HookBackend, packageName: String = ""): Boolean {
         var launcherHook = false
@@ -20,15 +26,8 @@ internal object LegacyIconHooks {
                 backend.findAndHookMethod(launcherInfo, "getIcon", Integer.TYPE, callback = object : HookCallback() {
                     override fun before(param: HookParam) {
                         try {
-                            val info = param.thisObject as? LauncherActivityInfo ?: return
-                            val app = info.applicationInfo ?: return
-                            val density = param.args.getOrNull(0) as? Int ?: 0
-                            LegacyIconRepository.icon(
-                                pkg = app.packageName,
-                                userId = userId(app),
-                                density = density,
-                                original = { param.proceed() as? android.graphics.drawable.Drawable },
-                            )?.let { param.result = it }
+                            val app = (param.thisObject as? LauncherActivityInfo)?.applicationInfo ?: return
+                            drawableFor(app)?.let { param.result = it }
                         } catch (_: Throwable) {
                             // A legacy consumer must always retain its original icon on a failed lookup.
                         }
@@ -51,12 +50,11 @@ internal object LegacyIconHooks {
                                 if (backend.getIntField(item, "showUserIcon") != USER_NULL) return
                                 if (item !is ApplicationInfo && item !is ActivityInfo) return
                                 val app = param.args.getOrNull(1) as? ApplicationInfo
+                                    ?: item as? ApplicationInfo
                                     ?: (item as? ActivityInfo)?.applicationInfo
                                     ?: return
-                                val pkg = item.packageName ?: return
-                                LegacyIconRepository.icon(pkg, userId(app), density = 0) {
-                                    param.proceed() as? android.graphics.drawable.Drawable
-                                }?.let { param.result = it }
+                                if (item.packageName != app.packageName) return
+                                drawableFor(app)?.let { param.result = it }
                             } catch (_: Throwable) {
                                 // Hidden API differences or a provider failure must not break package-manager callers.
                             }
@@ -78,15 +76,13 @@ internal object LegacyIconHooks {
                         override fun before(param: HookParam) {
                             try {
                                 val app = param.args.getOrNull(2) as? ApplicationInfo ?: return
+                                if (app.metaData?.containsKey(Identity.ICON_META_KEY) != true) return
                                 val resid = param.args.getOrNull(1) as? Int ?: return
-                                val pkg = app.packageName ?: return
                                 val name = param.args.getOrNull(0) as? String
-                                if (resid == 0 || (name != null && name != pkg)) return
+                                if (resid == 0 || (name != null && name != app.packageName)) return
                                 val pm = param.thisObject as? android.content.pm.PackageManager
                                 if (resid != app.icon && !isIconResource(pm, app, resid)) return
-                                LegacyIconRepository.icon(pkg, userId(app), density = 0) {
-                                    param.proceed() as? android.graphics.drawable.Drawable
-                                }?.let { param.result = it }
+                                drawableFor(app)?.let { param.result = it }
                             } catch (_: Throwable) {
                                 // Keep the original drawable on any failure.
                             }
@@ -113,7 +109,7 @@ internal object LegacyIconHooks {
             ) != null
         }.onFailure { backend.log("Unable to hook Settings App info refresh", it) }.getOrDefault(false)
         if ((launcherHook || packageHook || drawableHook) && packageName != "com.android.settings") {
-            runCatching { LegacyIconRepository.ensureHeartbeat() } // no Android classes in unit tests
+            runCatching { LegacyIconRepository.ensureHeartbeat() }
         }
         return launcherHook || packageHook || drawableHook || settingsRefresh
     }
@@ -124,5 +120,15 @@ internal object LegacyIconHooks {
         res?.getResourceTypeName(resid) == "mipmap" || res?.getResourceEntryName(resid)?.startsWith("ic_launcher") == true
     }.getOrDefault(false)
 
-    private fun userId(app: ApplicationInfo): Int = if (app.uid >= 0) app.uid / PER_USER_RANGE else Process.myUid() / PER_USER_RANGE
+    /** The picture [NameHooks] attached to this ApplicationInfo, or null to keep the app's own icon. */
+    private fun drawableFor(app: ApplicationInfo): Drawable? {
+        val meta = app.metaData ?: return null
+        val bytes = meta.getByteArray(Identity.ICON_META_KEY) ?: return null
+        val key = "${app.packageName}:${app.uid}:${meta.getLong(Identity.ICON_REV_META_KEY, 0L)}:${bytes.size}"
+        val bitmap = bitmaps.get(key)
+            ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                ?.also { it.density = Bitmap.DENSITY_NONE; bitmaps.put(key, it) }
+            ?: return null
+        return BitmapDrawable(Resources.getSystem(), bitmap)
+    }
 }

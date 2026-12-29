@@ -739,11 +739,6 @@ internal object Coordinator {
                     ledger.flushIfDue()
                     val rule = StateStore.snapshot.apps[pkg] ?: continue
                     if (rule.iconRev == 0L) continue
-                    if (Build.VERSION.SDK_INT < 34) {
-                        // Launcher-process hooks read the manager PNG directly; there is no overlay to verify or build.
-                        announce.add(pkg)
-                        continue
-                    }
                     val snapshot = StateStore.snapshot
                     val resetTargets = byId.filter { (id, _) ->
                         Notifier.installedIn(ctx, pkg, id) && LegacyIconTransitions.isExplicitReset(snapshot.icons[id]?.get(pkg))
@@ -785,10 +780,6 @@ internal object Coordinator {
                     ledger.flushIfDue()
                     val rule = StateStore.snapshot.icons[uid]?.get(pkg) ?: continue
                     if (rule.iconRev == 0L) continue
-                    if (Build.VERSION.SDK_INT < 34) {
-                        announceUsers.add(uid to pkg)
-                        continue
-                    }
                     val targetHandle = byId[uid] ?: if (uid == requesterId) user else continue
                     if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK && overlays.isEnabled(ctx, pkg, targetHandle, uid) == true) {
                         overlays.removeForgottenLegacy(ctx, pkg, listOf(targetHandle), uid)

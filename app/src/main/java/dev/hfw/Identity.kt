@@ -31,6 +31,9 @@ object Identity {
     const val LEGACY_PROVIDER_AUTHORITY = "$PACKAGE.icons"
     const val LEGACY_PROVIDER_URI = "content://$LEGACY_PROVIDER_AUTHORITY/icons"
     const val LEGACY_PROVIDER_PING = "legacy_ping"
+    /** Android 8-13: the custom icon travels inside ApplicationInfo.metaData under these keys. */
+    const val ICON_META_KEY = "dev.hfw.ICON"
+    const val ICON_REV_META_KEY = "dev.hfw.ICON_REV"
 
     /** Wire protocol between manager and hook. Changes are additive only; see docs. */
     const val PROTOCOL = 1
