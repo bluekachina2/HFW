@@ -65,6 +65,36 @@ internal object LegacyIconHooks {
                 ) != null
             }.onFailure { backend.log("Unable to hook ApplicationPackageManager.loadUnbadgedItemIcon", it) }.getOrDefault(false)
         }
+        var drawableHook = false
+        if (packageManager != null) {
+            drawableHook = runCatching {
+                backend.findAndHookMethod(
+                    packageManager,
+                    "getDrawable",
+                    String::class.java,
+                    Integer.TYPE,
+                    ApplicationInfo::class.java,
+                    callback = object : HookCallback() {
+                        override fun before(param: HookParam) {
+                            try {
+                                val app = param.args.getOrNull(2) as? ApplicationInfo ?: return
+                                val resid = param.args.getOrNull(1) as? Int ?: return
+                                val pkg = app.packageName ?: return
+                                val name = param.args.getOrNull(0) as? String
+                                if (resid == 0 || (name != null && name != pkg)) return
+                                val pm = param.thisObject as? android.content.pm.PackageManager
+                                if (resid != app.icon && !isIconResource(pm, app, resid)) return
+                                LegacyIconRepository.icon(pkg, userId(app), density = 0) {
+                                    param.proceed() as? android.graphics.drawable.Drawable
+                                }?.let { param.result = it }
+                            } catch (_: Throwable) {
+                                // Keep the original drawable on any failure.
+                            }
+                        }
+                    },
+                ) != null
+            }.onFailure { backend.log("Unable to hook ApplicationPackageManager.getDrawable", it) }.getOrDefault(false)
+        }
         val settingsRefresh = packageName == "com.android.settings" && runCatching {
             backend.findAndHookMethod(
                 android.app.Activity::class.java,
@@ -82,8 +112,17 @@ internal object LegacyIconHooks {
                 },
             ) != null
         }.onFailure { backend.log("Unable to hook Settings App info refresh", it) }.getOrDefault(false)
-        return launcherHook || packageHook || settingsRefresh
+        if ((launcherHook || packageHook || drawableHook) && packageName != "com.android.settings") {
+            runCatching { LegacyIconRepository.ensureHeartbeat() } // no Android classes in unit tests
+        }
+        return launcherHook || packageHook || drawableHook || settingsRefresh
     }
+
+    /** getDrawable also serves other resources: only a mipmap or an ic_launcher* entry counts as an app icon. */
+    private fun isIconResource(pm: android.content.pm.PackageManager?, app: ApplicationInfo, resid: Int): Boolean = runCatching {
+        val res = pm?.getResourcesForApplication(app)
+        res?.getResourceTypeName(resid) == "mipmap" || res?.getResourceEntryName(resid)?.startsWith("ic_launcher") == true
+    }.getOrDefault(false)
 
     private fun userId(app: ApplicationInfo): Int = if (app.uid >= 0) app.uid / PER_USER_RANGE else Process.myUid() / PER_USER_RANGE
 }

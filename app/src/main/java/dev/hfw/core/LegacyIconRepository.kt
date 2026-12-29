@@ -47,7 +47,8 @@ internal object LegacyIconRepository {
                 } catch (_: Throwable) {
                 }
             }
-            heartbeatHandler.postDelayed(this, 60_000L)
+            // At hook install time the Application does not exist yet: retry soon instead of in a minute.
+            heartbeatHandler.postDelayed(this, if (app == null) 2_000L else 60_000L)
         }
     }
 
@@ -175,7 +176,8 @@ internal object LegacyIconRepository {
         }
     }
 
-    private fun ensureHeartbeat() {
+    /** Also called at hook install: a launcher drawing from its own icon cache may never ask for an icon. */
+    fun ensureHeartbeat() {
         if (heartbeatStarted) return
         synchronized(heartbeatLock) {
             if (heartbeatStarted) return
